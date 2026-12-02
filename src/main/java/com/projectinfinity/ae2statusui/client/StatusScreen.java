@@ -849,11 +849,17 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
                 return;
             }
             if (colLocate > 0 && mx >= colLocate && mx < colLocate + 18) {
-                gg.renderComponentTooltip(font, List.of(
-                        Component.literal("Locate machine (ExtendedAE Plus)"),
-                        Component.literal("Finds the first available provider that has this item's pattern (not necessarily "
-                                + "the one running this job) and highlights the machine it pushes into. No GUI opens."),
-                        Component.literal("Needs ExtendedAE Plus on the server as well. Right-click the row does the same.")), mx, my);
+                List<Component> lines = new ArrayList<>();
+                lines.add(Component.literal("Locate machine (ExtendedAE Plus)"));
+                for (String s : wrap("Finds the first available provider that has this item's pattern (not necessarily "
+                        + "the one running this job) and highlights the machine it pushes into. If the machine is within "
+                        + "reach, its screen opens too (needs an empty hotbar slot).", 260)) {
+                    lines.add(Component.literal(s));
+                }
+                for (String s : wrap("Needs ExtendedAE Plus on the server as well. Right-click the row does the same.", 260)) {
+                    lines.add(Component.literal(s));
+                }
+                gg.renderComponentTooltip(font, lines, mx, my);
                 return;
             }
             drawRowTooltip(gg, r, nowMs, mx, my);
