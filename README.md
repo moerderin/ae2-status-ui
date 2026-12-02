@@ -77,6 +77,7 @@ No local setup is needed. Every dependency is downloaded and pinned to an exact 
   No review is required, so a green build is enough to merge.
 - **CI** (`.github/workflows/build.yml`) builds and tests every push and pull request to `dev` or `main`. The jar is attached to each run as a downloadable artifact.
 - **Release** (`.github/workflows/release.yml`) runs when something is merged into `main`. If `mod_version` in `gradle.properties` has no `v<mod_version>` tag yet, it builds the jar, creates the tag, and publishes a GitHub release with the jar attached. If the version was already released, it does nothing.
+  It also does nothing when the mod's code (`src/main`) hasn't changed since the last release. So merges that only touch docs, CI or the build never make players update; the bumped version goes out with the next merge that changes the mod.
 
 To ship a new version:
 
