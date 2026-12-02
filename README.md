@@ -21,6 +21,8 @@ Built for the Project Infinity pack: Minecraft 1.20.1, Forge 47.4.x, AE2 15.4.11
 - **Job table.** Columns are Crafting (out in a machine), Scheduled (still to push) and Stored (already in the CPU).
   - The search box filters as you type, and you can hide finished rows.
   - Click a row to look up its recipe in JEI.
+  - Hold Shift while hovering a row to see its details: exact amounts, status explanation and when it last changed.
+  - Scroll with the mouse wheel, or drag the scrollbar on the right edge. Clicking the scrollbar track jumps to that spot.
 - **Stall timers.** The Changed column shows how long ago each row's numbers last changed. It turns red once a row has stopped moving.
   - The status word tells you what kind of stop it is:
     - **Moving**: the numbers are changing.

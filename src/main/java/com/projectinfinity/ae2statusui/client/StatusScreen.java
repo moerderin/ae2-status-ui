@@ -111,6 +111,8 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
 
     private final Smooth cpuScroll = new Smooth();
     private final Smooth rowScroll = new Smooth();
+    private boolean draggingRows;
+    private double dragGrab; // where on the knob the mouse holds it, in pixels from the knob's top
     private long lastFrameNanos = System.nanoTime();
 
     private final Map<AEKey, String> nameCache = new HashMap<>();
@@ -728,14 +730,38 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
                     : "No active job on this CPU.";
             gg.drawString(font, msg, jobX + 8, tableY + 8, GREY, false);
         }
-        // Scroll indicator
-        double max = rowMaxScroll();
-        if (max > 0) {
-            int trackH = tableBottom - tableY;
-            int knobH = Math.max(12, (int) (trackH * (trackH / (double) (visible.size() * ROW_H))));
-            int knobY = tableY + (int) ((trackH - knobH) * (rowScroll.pos / max));
-            gg.fill(jobX + jobW - 3, knobY, jobX + jobW - 1, knobY + knobH, 0xFF6A6A88);
+        // Scrollbar (drag the knob, or click the track to jump)
+        if (rowMaxScroll() > 0) {
+            int knobH = rowKnobH();
+            int knobY = rowKnobY(knobH);
+            boolean hot = draggingRows || onRowScrollbar(mx, my);
+            gg.fill(jobX + jobW - 6, tableY, jobX + jobW - 2, tableBottom, 0xFF2A2A38);
+            gg.fill(jobX + jobW - 6, knobY, jobX + jobW - 2, knobY + knobH, hot ? 0xFF9A9ABA : 0xFF6A6A88);
         }
+    }
+
+    private int rowKnobH() {
+        int trackH = tableBottom - tableY;
+        return Math.min(trackH, Math.max(12, (int) (trackH * (trackH / (double) (visible.size() * ROW_H)))));
+    }
+
+    private int rowKnobY(int knobH) {
+        double max = rowMaxScroll();
+        return tableY + (max > 0 ? (int) ((tableBottom - tableY - knobH) * (rowScroll.pos / max)) : 0);
+    }
+
+    /** The strip right of the last column (the L buttons end 10 px from the edge). */
+    private boolean onRowScrollbar(double mx, double my) {
+        return mx >= jobX + jobW - 8 && mx < jobX + jobW && my >= tableY && my < tableBottom;
+    }
+
+    private void dragRowsTo(double my) {
+        double max = rowMaxScroll();
+        int knobH = rowKnobH();
+        double travel = tableBottom - tableY - knobH;
+        double pos = travel > 0 ? Mth.clamp((my - dragGrab - tableY) / travel, 0, 1) * max : 0;
+        rowScroll.target = pos;
+        rowScroll.pos = pos; // follow the mouse directly, no easing
     }
 
     private void renderRow(GuiGraphics gg, Row<AEKey> r, int y, int idx, long nowMs, int mx, int my) {
@@ -816,8 +842,8 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
                 return;
             }
         }
-        // Table row
-        if (my >= tableY && my < tableBottom && mx >= jobX && mx < jobX + jobW) {
+        // Table row: only while Shift is held, so the tooltip doesn't cover the table while browsing.
+        if (hasShiftDown() && !draggingRows && my >= tableY && my < tableBottom && mx >= jobX && mx < jobX + jobW) {
             Row<AEKey> r = rowAt(my);
             if (r == null) {
                 return;
@@ -1036,6 +1062,15 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
                 return true;
             }
         }
+        if (button == 0 && onRowScrollbar(mx, my) && rowMaxScroll() > 0) {
+            int knobH = rowKnobH();
+            int knobY = rowKnobY(knobH);
+            // Grab the knob where it was clicked; a click on the track centres the knob on the mouse.
+            dragGrab = my >= knobY && my < knobY + knobH ? my - knobY : knobH / 2.0;
+            draggingRows = true;
+            dragRowsTo(my);
+            return true;
+        }
         if (my >= tableY && my < tableBottom && mx >= jobX && mx < jobX + jobW) {
             refreshVisible();
             Row<AEKey> r = rowAt(my);
@@ -1057,6 +1092,24 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
             }
         }
         return false;
+    }
+
+    @Override
+    public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
+        if (draggingRows) {
+            dragRowsTo(my);
+            return true;
+        }
+        return super.mouseDragged(mx, my, button, dx, dy);
+    }
+
+    @Override
+    public boolean mouseReleased(double mx, double my, int button) {
+        if (draggingRows && button == 0) {
+            draggingRows = false;
+            return true;
+        }
+        return super.mouseReleased(mx, my, button);
     }
 
     @Override
