@@ -22,6 +22,7 @@ import java.util.Locale;
 import java.util.Map;
 import com.mojang.logging.LogUtils;
 import org.slf4j.Logger;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -55,6 +56,7 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
 
     private static final int CPU_ENTRY_H = 36;
     private static final int ROW_H = 20;
+    private static final int UPDATE_BANNER_H = 16;
     private static final int HEADER_H = 56;
     private static final int TH_H = 14;
     private static final int PAD = 6;
@@ -111,6 +113,7 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
 
     private final Smooth cpuScroll = new Smooth();
     private final Smooth rowScroll = new Smooth();
+    private boolean updateBannerShown; // the layout leaves room for the update banner
     private boolean draggingRows;
     private double dragGrab; // where on the knob the mouse holds it, in pixels from the knob's top
     private long lastFrameNanos = System.nanoTime();
@@ -166,10 +169,12 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
     protected void init() {
         String keepSearch = searchBox != null ? searchBox.getValue() : search;
         filterButtons.clear();
+        UpdateCheck.start();
+        updateBannerShown = UpdateCheck.bannerVersion() != null;
         int m = 8;
         int left = m;
         int right = width - m;
-        int top = m;
+        int top = m + (updateBannerShown ? UPDATE_BANNER_H + 4 : 0);
         int bottom = height - m;
 
         boolean cpuPanel = statusMenu != null;
@@ -449,6 +454,15 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
         lastFrameNanos = nowNs;
         long nowMs = System.currentTimeMillis();
 
+        if ((UpdateCheck.bannerVersion() != null) != updateBannerShown) {
+            // The check answered (or the banner was closed): redo the layout, keeping the search box focused if it was,
+            // so typing doesn't fall through to the screen's key shortcuts.
+            boolean typing = searchBox != null && searchBox.isFocused();
+            rebuildWidgets();
+            if (typing && searchBox != null) {
+                setFocused(searchBox);
+            }
+        }
         session.tick(nowMs);
         refreshButtons();
         refreshVisible();
@@ -460,6 +474,7 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
         if (statusMenu != null) {
             renderCpuPanel(gg, cpus, mouseX, mouseY, nowMs);
         }
+        renderUpdateBanner(gg, mouseX, mouseY);
         renderHeader(gg, nowMs);
         renderBanner(gg, nowMs);
         renderNotes(gg, nowMs);
@@ -654,6 +669,34 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
         if (menu.isCantStoreItems()) {
             gg.drawString(font, "Can't store items!", barX + font.width(line) + 14, headerY + 41, RED, false);
         }
+    }
+
+    private static final int UPDATE_BANNER_Y = 8;
+
+    private void renderUpdateBanner(GuiGraphics gg, int mx, int my) {
+        String newer = UpdateCheck.bannerVersion();
+        if (!updateBannerShown || newer == null) {
+            return;
+        }
+        int x0 = 8;
+        int x1 = width - 8;
+        int y = UPDATE_BANNER_Y;
+        boolean overClose = onUpdateClose(mx, my);
+        boolean over = !overClose && onUpdateBanner(mx, my);
+        gg.fill(x0, y, x1, y + UPDATE_BANNER_H, over ? 0xFF2F5A94 : 0xFF1F3F6B);
+        String text = "Update available: AE2 Crafting Status UI " + newer + " (you have " + UpdateCheck.installedVersion()
+                + "). Click here for the download page, then replace the old jar in your mods folder.";
+        gg.drawString(font, clip(text, x1 - x0 - 26), x0 + 5, y + 4, 0xFFFFFFFF, false);
+        gg.fill(x1 - 16, y + 1, x1 - 1, y + UPDATE_BANNER_H - 1, overClose ? 0xFF8A3030 : 0xFF2A3A55);
+        gg.drawString(font, "x", x1 - 11, y + 3, 0xFFFFFFFF, false);
+    }
+
+    private boolean onUpdateBanner(double mx, double my) {
+        return updateBannerShown && mx >= 8 && mx < width - 8 && my >= UPDATE_BANNER_Y && my < UPDATE_BANNER_Y + UPDATE_BANNER_H;
+    }
+
+    private boolean onUpdateClose(double mx, double my) {
+        return onUpdateBanner(mx, my) && mx >= width - 8 - 16;
     }
 
     private void renderBanner(GuiGraphics gg, long nowMs) {
@@ -1048,6 +1091,14 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
     @Override
     public boolean mouseClicked(double mx, double my, int button) {
         if (super.mouseClicked(mx, my, button)) {
+            return true;
+        }
+        if (button == 0 && onUpdateBanner(mx, my)) {
+            if (onUpdateClose(mx, my)) {
+                UpdateCheck.dismiss();
+            } else {
+                Util.getPlatform().openUri(UpdateCheck.DOWNLOAD_URL);
+            }
             return true;
         }
         if (statusMenu != null && button == 0) {

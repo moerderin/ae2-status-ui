@@ -13,7 +13,8 @@ base {
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 java.modularity.inferModulePath = false
 
-def modsDir = 'C:/Users/admin/curseforge/minecraft/Instances/Project Infinity 0.1/mods'
+// Folder holding the ExtendedAE / ExtendedAE Plus jars. Override with modsDir=... in ~/.gradle/gradle.properties.
+def modsDir = project.findProperty('modsDir') ?: 'C:/Users/admin/curseforge/minecraft/Instances/Project Infinity 0.1/mods'
 
 repositories {
     mavenCentral()
