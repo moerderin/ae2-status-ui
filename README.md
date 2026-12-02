@@ -59,44 +59,32 @@ The build needs JDK 17. If only a newer JDK is installed, the foojay resolver do
 ./gradlew build
 ```
 
-The jar ends up in `build/libs/`.
+This compiles the mod and runs the unit tests, which cover the screen logic but not the game itself. The jar ends up in `build/libs/`.
 
-The ExtendedAE and ExtendedAE Plus jars aren't published to a Maven repository. The build reads them from a local mods folder instead. Point it at your own pack's `mods` folder by adding a line to `~/.gradle/gradle.properties` (on Windows, `C:\Users\<you>\.gradle\gradle.properties`):
+No local setup is needed. Every dependency is downloaded and pinned to an exact file:
 
-```
-modsDir=C:/path/to/your/instance/mods
-```
+- ExtendedAE Plus 1.6.3 comes from Modrinth Maven, by version ID.
+- ExtendedAE 1.4.21 comes from CurseMaven, by CurseForge file ID, because it isn't on Modrinth.
 
-That folder must contain:
+## How changes flow: dev → PR → main → release
 
-- `extendedae_plus-1.6.3.jar`
-- `ExtendedAE-1.20-1.4.21-forge.jar`
+- **`dev`** is the default branch, and all work lands there. Push to it directly, or open a pull request into it from a feature branch.
+- **`main`** only holds released code. It's protected:
+  - changes arrive only through a pull request from `dev`;
+  - the `build` check must pass first;
+  - force-pushes and deletion are blocked.
 
-Run the unit tests (the screen logic, not the game) with:
+  No review is required, so a green build is enough to merge.
+- **CI** (`.github/workflows/build.yml`) builds and tests every push and pull request to `dev` or `main`. The jar is attached to each run as a downloadable artifact.
+- **Release** (`.github/workflows/release.yml`) runs when something is merged into `main`. If `mod_version` in `gradle.properties` has no `v<mod_version>` tag yet, it builds the jar, creates the tag, and publishes a GitHub release with the jar attached. If the version was already released, it does nothing.
 
-```
-./gradlew test
-```
+To ship a new version:
 
-## Releasing a new version
+1. Bump `mod_version` in `gradle.properties` on `dev`. Use semver, e.g. `0.2.1`. A version with a `-` suffix, such as `0.3.0-beta.1`, is published as a pre-release. Pre-releases don't trigger the update banner.
+2. Open a pull request from `dev` into `main` and wait for the green `build` check.
+3. Merge it with a merge commit. Squash and rebase merges are turned off so that `dev` and `main` keep a shared history.
 
-Players only see the update banner for a published release, not for every push. To publish one, run this from a clean, up-to-date `main`:
-
-```
-./release.ps1 0.2.1 "What's new in this version"
-```
-
-The script:
-
-1. sets `mod_version`;
-2. builds and runs the tests;
-3. commits and tags `v0.2.1`;
-4. pushes;
-5. creates the GitHub release with the jar attached.
-
-It needs PowerShell, git and the GitHub CLI (`gh`), logged in with write access to this repo. The new version must be higher than the current one.
-
-A player only gets the banner once they have a version that includes it (0.2.0 or later). After that, every new release shows it.
+The release appears a few minutes later. Players on an older version see the update banner the next time they open the Crafting Status screen. The banner only appears once a player has 0.2.0 or later installed.
 
 ## License
 
