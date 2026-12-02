@@ -14,6 +14,9 @@ $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
 function Invoke-Checked([string]$what, [scriptblock]$cmd) {
+    # git and gradle print progress on stderr. Windows PowerShell 5.1 turns that into an error when
+    # output is redirected, so judge success by the exit code only.
+    $ErrorActionPreference = 'Continue'
     & $cmd
     if ($LASTEXITCODE -ne 0) { throw "$what failed (exit $LASTEXITCODE)" }
 }
