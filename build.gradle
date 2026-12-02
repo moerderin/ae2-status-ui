@@ -13,14 +13,20 @@ base {
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 java.modularity.inferModulePath = false
 
-// Folder holding the ExtendedAE / ExtendedAE Plus jars. Override with modsDir=... in ~/.gradle/gradle.properties.
-def modsDir = project.findProperty('modsDir') ?: 'C:/Users/admin/curseforge/minecraft/Instances/Project Infinity 0.1/mods'
-
 repositories {
     mavenCentral()
     maven { url = 'https://modmaven.dev/' }
     maven { url = 'https://maven.blamejared.com' }
-    flatDir { dirs modsDir }
+    // Mods not on a normal Maven repo, pinned by id so CI builds are reproducible. Prefer Modrinth;
+    // CurseMaven (CurseForge project/file id) only for jars Modrinth doesn't have.
+    exclusiveContent {
+        forRepository { maven { url = 'https://api.modrinth.com/maven' } }
+        filter { includeGroup 'maven.modrinth' }
+    }
+    exclusiveContent {
+        forRepository { maven { url = 'https://cursemaven.com' } }
+        filter { includeGroup 'curse.maven' }
+    }
 }
 
 legacyForge {
@@ -61,9 +67,9 @@ dependencies {
     // Optional: JEI recipe lookup on row click (guarded at runtime by ModList).
     compileOnly "mezz.jei:jei-${minecraft_version}-forge-api:${jei_version}"
     // Optional: ExtendedAE Plus "locate provider" packet (guarded at runtime by ModList).
-    modCompileOnly "local.flat:extendedae_plus:1.6.3"
+    modCompileOnly "maven.modrinth:xr109llC:HNyEHPOp" // extendedae_plus-1.6.3.jar (Forge 1.20.1)
     // Optional: ExtendedAE highlight renderer (same red box as the provider highlight), guarded by ModList.
-    modCompileOnly "local.flat:ExtendedAE-1.20:1.4.21-forge"
+    modCompileOnly "curse.maven:extendedae-892005:8918777" // ExtendedAE-1.20-1.4.21-forge.jar (not on Modrinth)
 
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
 
