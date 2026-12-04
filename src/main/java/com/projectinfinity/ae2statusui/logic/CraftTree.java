@@ -188,6 +188,19 @@ public final class CraftTree {
         }
     }
 
+    /**
+     * True if a line is still waiting on something but has not been watched long enough to tell moving from
+     * stuck. "Nothing is stuck" can't be said yet.
+     */
+    public static <K> boolean undecided(List<Node<K>> nodes, long nowMs) {
+        for (Node<K> n : nodes) {
+            if (waiting(n.row()) && Stall.classify(n.row(), nowMs) == Stall.Status.WATCHING) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** The items where the branch actually stops, each once. */
     public static <K> List<K> culprits(List<Node<K>> nodes) {
         List<K> out = new ArrayList<>();

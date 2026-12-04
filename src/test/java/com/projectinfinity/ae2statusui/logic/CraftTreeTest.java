@@ -1,6 +1,7 @@
 package com.projectinfinity.ae2statusui.logic;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -112,6 +113,20 @@ class CraftTreeTest {
         assertEquals(CraftTree.Mark.STUCK_BELOW, xs.get(0).mark());
         assertEquals(CraftTree.Mark.STUCK_BELOW, find(nodes, "a").mark());
         assertEquals(List.of("ore"), CraftTree.culprits(nodes));
+    }
+
+    @Test
+    void aRowStillBeingWatchedLeavesTheVerdictOpen() {
+        // Just opened: the Stick row is not moving, but it has not been watched long enough to call it stuck.
+        Row<String> stick = row("stick", 0, 100, NOW - 12_000);
+        stick.known = false;
+        var nodes = CraftTree.build("stick", List.of(recipe("stick", "planks")), List.of(stick), NOW);
+        assertTrue(CraftTree.culprits(nodes).isEmpty());
+        assertTrue(CraftTree.undecided(nodes, NOW));
+        // A minute later it is called out.
+        var later = CraftTree.build("stick", List.of(recipe("stick", "planks")), List.of(stick), NOW + 60_000);
+        assertEquals(List.of("stick"), CraftTree.culprits(later));
+        assertFalse(CraftTree.undecided(later, NOW + 60_000));
     }
 
     @Test

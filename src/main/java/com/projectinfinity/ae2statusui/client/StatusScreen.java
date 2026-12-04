@@ -951,7 +951,9 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
             summary = "The server cannot read this CPU's job (idle, or an unsupported kind of CPU).";
         } else {
             List<AEKey> culprits = CraftTree.culprits(treeNodes);
-            if (culprits.isEmpty()) {
+            if (culprits.isEmpty() && CraftTree.undecided(treeNodes, nowMs)) {
+                summary = "Too early to tell: watching for changes (up to " + Stall.STUCK_MS / 1000 + " s).";
+            } else if (culprits.isEmpty()) {
                 summary = "Nothing under this item looks stuck right now.";
                 colour = CraftTree.cut(treeNodes) ? DIM : GREEN; // a left-out item may be the stuck one
             } else {
