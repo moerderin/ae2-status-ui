@@ -28,6 +28,9 @@ public final class ServerTree {
         if (!(player.containerMenu instanceof CraftingCPUMenu menu) || menu.containerId != containerId) {
             return null; // the screen was closed meanwhile
         }
+        if (root == null) {
+            return null; // a key type this server does not know; the reply could not even name it
+        }
         try {
             Object job = jobOf(menu);
             if (job instanceof RecipeHolder holder) {

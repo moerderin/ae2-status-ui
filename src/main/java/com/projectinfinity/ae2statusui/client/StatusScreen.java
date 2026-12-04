@@ -963,6 +963,9 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
             } else if (reply.state() == TreeReply.State.TRUNCATED) {
                 summary = "(too large, deepest levels left out) " + summary;
             }
+            if (CraftTree.cut(treeNodes)) {
+                summary = "(over " + CraftTree.MAX_NODES + " items, deepest left out) " + summary;
+            }
         }
         gg.drawString(font, clip(summary, jobW - 12), jobX + 6, thY + 20, colour, false);
         gg.fill(jobX, thY + TREE_HEAD_H - 1, jobX + jobW, thY + TREE_HEAD_H, BORDER);
