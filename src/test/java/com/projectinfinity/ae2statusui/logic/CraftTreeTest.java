@@ -76,6 +76,17 @@ class CraftTreeTest {
     }
 
     @Test
+    void byproductsAreNotMadeByThePatternThatReturnsThem() {
+        // concrete <- powder + water bucket, which hands the empty bucket back; water bucket <- bucket
+        var concrete = new Recipe<>(List.of("concrete", "bucket"), List.of(List.of("powder"), List.of("water")));
+        var nodes = CraftTree.build("concrete", List.of(concrete, recipe("water", "bucket")),
+                List.of(row("water", 0, 1, LONG_AGO), row("bucket", 0, 0, LONG_AGO)), NOW);
+        assertEquals(List.of("concrete", "powder", "water", "bucket"), nodes.stream().map(CraftTree.Node::key).toList());
+        assertEquals(List.of("water"), CraftTree.culprits(nodes));
+        assertEquals(List.of(), RecipeWalk.under("bucket", List.of(concrete)));
+    }
+
+    @Test
     void walkReturnsOnlyRecipesUnderTheItemNearestFirst() {
         var far = recipe("ingot", "ore");
         var near = recipe("gear", "ingot");
