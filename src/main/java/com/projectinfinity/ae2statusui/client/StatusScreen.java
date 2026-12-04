@@ -953,7 +953,7 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
             List<AEKey> culprits = CraftTree.culprits(treeNodes);
             if (culprits.isEmpty()) {
                 summary = "Nothing under this item looks stuck right now.";
-                colour = GREEN;
+                colour = CraftTree.cut(treeNodes) ? DIM : GREEN; // a left-out item may be the stuck one
             } else {
                 summary = "Stuck at: " + String.join(", ", culprits.stream().map(this::nameOf).toList());
                 colour = RED;
