@@ -66,6 +66,21 @@ Server time is the time spent building a calculation (AE2 snapshots the network'
 
 Settings are in `config/ae2statusui-common.toml`: `logCalculations` (on by default), `summarySeconds` and `slowCalculationMs`.
 
+### Calculating screen (server operators)
+
+With this mod (0.4.0 or later) on both the server and the client, operators get a **Calculating** button in the Crafting Status screen, at the right end of the search row. It opens a list of every AE2 crafting calculation on the server, whoever started it. Esc or **Back** returns to Crafting Status.
+
+- The header shows how much of the server thread went to calculations in the last 60 seconds.
+- **Running**: each calculation's item and amount, how long it has run, how much server time it has held up, and who asked (a player, or a block and its position).
+- **Ended recently**: the last 60 calculations, with how each ended. Failures (missing items, cancelled, errors) are red. Hover over one to see its top missing items. **Failed only** hides the rest.
+- **What it is planning** (0.5.0 or later on both sides): each running row shows the planning steps taken so far. Past 100,000 steps the row names its busiest item. Hover over the row to see:
+  - which attempt it is on: the full amount, smaller amounts, or the last run that lists what's missing;
+  - the five items it has asked for or tried to craft most often, each with its number of patterns.
+
+  An item with two or more patterns is planned one craft at a time, so one with thousands of crafts tried usually explains a calculation that runs for minutes. Fix it by removing the extra pattern, or by keeping that item in stock.
+- **Cancel** (click twice) stops a running calculation, as AE2 does when you close the craft confirmation screen. An ME Requester plans its request again within a second unless you turn that request off.
+- Only operators (permission level 2) see the button. The server checks again on every request.
+
 ## Install
 
 Download the jar from the [latest release](https://github.com/moerderin/ae2-status-ui/releases/latest) and put it in your client's `mods` folder (and, for the crafting tree, the server's). When updating, delete the old `ae2statusui-*.jar` first, because the file name includes the version.

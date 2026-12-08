@@ -2,6 +2,7 @@ package com.projectinfinity.ae2statusui;
 
 import com.projectinfinity.ae2statusui.net.Net;
 import com.projectinfinity.ae2statusui.server.CalcLog;
+import com.projectinfinity.ae2statusui.server.CalcTracker;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.common.Mod;
@@ -18,5 +19,7 @@ public class Ae2StatusUi {
         // config/ae2statusui-common.toml: the "[AE2 calc]" server-time log (see CalcLog).
         ModLoadingContext.get().registerConfig(ModConfig.Type.COMMON, CalcLog.SPEC);
         MinecraftForge.EVENT_BUS.addListener(CalcLog::onServerTick);
+        MinecraftForge.EVENT_BUS.addListener(CalcTracker::onServerTick);
+        MinecraftForge.EVENT_BUS.addListener(CalcTracker::onServerStopped);
     }
 }

@@ -23,9 +23,7 @@ public class CraftingServiceMixin {
     private void ae2statusui$begin(Level level, ICraftingSimulationRequester simRequester, AEKey what, long amount,
                                    CalculationStrategy strategy, CallbackInfoReturnable<Future<ICraftingPlan>> cir) {
         try {
-            if (CalcLog.enabled()) {
-                CalcLog.building(simRequester, what, amount);
-            }
+            CalcLog.building(simRequester, what, amount);
         } catch (Throwable t) {
             CalcLog.failed(t);
         }
