@@ -48,17 +48,30 @@ public class JeiCompat implements IModPlugin {
         runtime = null;
     }
 
-    /** The Requesters screen's add mode: JEI shows its list beside the panel and ingredients can be dragged in. */
+    /** The Requesters screen: JEI shows its lists beside the panel and ingredients can be dragged onto it. */
     @Override
     public void registerGuiHandlers(IGuiHandlerRegistration registration) {
         registration.addGuiScreenHandler(RequesterScreen.class,
-                screen -> screen.isAdding() ? new Panel(screen.panelArea(), screen.width, screen.height) : null);
+                screen -> new Panel(screen.panelArea(), screen.width, screen.height));
         registration.addGhostIngredientHandler(RequesterScreen.class, new IGhostIngredientHandler<>() {
+            @Nullable
+            private RequesterScreen dragTarget;
+
+            /** JEI would tint the whole panel, even on mouse-over; the screen tints its hint line instead. */
+            @Override
+            public boolean shouldHighlightTargets() {
+                return false;
+            }
+
             @Override
             public <I> List<Target<I>> getTargetsTyped(RequesterScreen screen, ITypedIngredient<I> ingredient,
                                                        boolean doStart) {
-                if (!screen.isAdding() || toKey(ingredient.getType(), ingredient.getIngredient()) == null) {
+                if (toKey(ingredient.getType(), ingredient.getIngredient()) == null) {
                     return List.of();
+                }
+                if (doStart) {
+                    dragTarget = screen;
+                    screen.jeiDragging(true);
                 }
                 Rect2i area = screen.panelArea();
                 return List.of(new Target<I>() {
@@ -79,6 +92,10 @@ public class JeiCompat implements IModPlugin {
 
             @Override
             public void onComplete() {
+                if (dragTarget != null) {
+                    dragTarget.jeiDragging(false);
+                    dragTarget = null;
+                }
             }
         });
     }
