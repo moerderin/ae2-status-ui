@@ -5,14 +5,22 @@
   "compatibilityLevel": "JAVA_17",
   "refmap": "ae2statusui.refmap.json",
   "mixins": [
+    "AdvancedAeCpuLogicClockMixin",
+    "AdvancedAeCpuLogicProfileMixin",
+    "AdvancedAeCpuLogicRotateMixin",
     "AdvancedAeCraftingJobMixin",
     "CraftingCpuLogicAccessor",
+    "CraftingCpuLogicClockMixin",
+    "CraftingCpuLogicProfileMixin",
     "CraftingCalculationMixin",
     "CraftingServiceMixin",
     "CraftingTreeNodeMixin",
     "CraftingTreeProcessMixin",
     "CraftingCpuMenuAccessor",
-    "ExecutingCraftingJobMixin"
+    "CraftingStatusMenuAccessor",
+    "ExecutingCraftingJobMixin",
+    "MeRequesterPlanStateMixin",
+    "PatternProviderLogicAccessor"
   ],
   "client": [
     "CraftingStatusPacketMixin",

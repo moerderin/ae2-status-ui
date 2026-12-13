@@ -4,15 +4,24 @@ import appeng.api.networking.IGridNode;
 import appeng.api.networking.crafting.ICraftingSimulationRequester;
 import appeng.api.networking.security.IActionHost;
 import appeng.api.networking.security.IActionSource;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKey;
 import appeng.parts.AEBasePart;
 import com.mojang.logging.LogUtils;
+import com.projectinfinity.ae2statusui.logic.CalcBoard;
 import com.projectinfinity.ae2statusui.logic.CalcStats;
+import com.projectinfinity.ae2statusui.logic.MissingSeen;
+import com.projectinfinity.ae2statusui.logic.RequesterRules;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraftforge.common.ForgeConfigSpec;
 import net.minecraftforge.event.TickEvent;
 import org.slf4j.Logger;
+
+import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * Logs which AE2 crafting calculations the server thread waits on, and for how long. AE2 runs a calculation on its
@@ -22,11 +31,14 @@ import org.slf4j.Logger;
 public final class CalcLog {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final int TOP = 10;
+    private static final int MISSING_NAMED = 10;
+    private static final int DESCRIBED_CHARS = 200;
 
     public static final ForgeConfigSpec SPEC;
     private static final ForgeConfigSpec.BooleanValue ENABLED;
     private static final ForgeConfigSpec.IntValue SUMMARY_SECONDS;
     private static final ForgeConfigSpec.IntValue SLOW_MS;
+    private static final ForgeConfigSpec.IntValue REQUESTER_RANGE;
 
     static {
         ForgeConfigSpec.Builder b = new ForgeConfigSpec.Builder();
@@ -36,10 +48,14 @@ public final class CalcLog {
                 .defineInRange("summarySeconds", 60, 10, 3600);
         SLOW_MS = b.comment("Also log each calculation that held up the server thread at least this many ms.")
                 .defineInRange("slowCalculationMs", 50, 0, 600_000);
+        REQUESTER_RANGE = b.comment("Blocks from the player within which an ME Requester is listed on the Requesters "
+                        + "screen. 0 = every requester on the network, in any dimension.")
+                .defineInRange("requesterRange", RequesterRules.DEFAULT_RANGE, 0, 100_000);
         SPEC = b.build();
     }
 
     private static final CalcStats STATS = new CalcStats();
+    private static final MissingSeen MISSING = new MissingSeen();
     private static long windowStart = System.nanoTime();
     private static volatile boolean failureLogged;
     /** Set when beginCraftingCalculation starts, taken by the CraftingCalculation it builds on the same thread. */
@@ -53,6 +69,11 @@ public final class CalcLog {
 
     public static boolean enabled() {
         return SPEC.isLoaded() && ENABLED.get();
+    }
+
+    /** The one setting that is not about the log: this is the mod's only config file. */
+    public static int requesterRange() {
+        return SPEC.isLoaded() ? REQUESTER_RANGE.get() : RequesterRules.DEFAULT_RANGE;
     }
 
     public static void building(Object requester, Object what, long amount) {
@@ -91,6 +112,35 @@ public final class CalcLog {
             LOGGER.info("[AE2 calc] {} ms of server time ({} ms wall, {} ticks): {} x{} by {} -> {}",
                     ms(serverNanos), ms(wallNanos), ticks, what, amount, source, result);
         }
+    }
+
+    /** Names what a calculation could not get, however quick it was: see {@link MissingSeen} for how often. */
+    public static synchronized void missing(AEKey what, long amount, String source,
+                                            List<CalcBoard.Missing<AEKey>> missing) {
+        List<CalcBoard.Missing<AEKey>> most = missing.stream()
+                .sorted((a, b) -> Long.compare(b.amount(), a.amount())).toList();
+        // Told apart by the whole NBT; only what is printed gets cut.
+        if (most.isEmpty() || !MISSING.isNews(describe(what) + " by " + source,
+                most.stream().map(m -> describe(m.key())).collect(Collectors.toSet()), System.nanoTime())) {
+            return;
+        }
+        String named = most.stream().limit(MISSING_NAMED).map(m -> m.amount() + " " + shortened(describe(m.key())))
+                .collect(Collectors.joining(", "));
+        if (most.size() > MISSING_NAMED) {
+            named += ", and " + (most.size() - MISSING_NAMED) + " more";
+        }
+        LOGGER.info("[AE2 calc] missing for {} x{} by {}: {}", shortened(describe(what)), amount, source, named);
+    }
+
+    /** The id, plus an item's NBT, which is all that tells singularities or predictions apart. */
+    private static String describe(AEKey key) {
+        String id = key.getId().toString();
+        CompoundTag tag = key instanceof AEItemKey item ? item.getTag() : null;
+        return tag == null ? id : id + tag;
+    }
+
+    private static String shortened(String described) {
+        return described.length() > DESCRIBED_CHARS ? described.substring(0, DESCRIBED_CHARS) + "..." : described;
     }
 
     /** An error in our own hooks: logged once, and that calculation is no longer tracked. AE2 carries on. */

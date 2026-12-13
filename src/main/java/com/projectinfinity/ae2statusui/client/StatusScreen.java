@@ -14,7 +14,10 @@ import com.projectinfinity.ae2statusui.logic.CraftTree;
 import com.projectinfinity.ae2statusui.logic.CpuStall;
 import com.projectinfinity.ae2statusui.logic.JobRecord;
 import com.projectinfinity.ae2statusui.logic.Row;
+import com.projectinfinity.ae2statusui.logic.PushWhy;
 import com.projectinfinity.ae2statusui.logic.Stall;
+import com.projectinfinity.ae2statusui.net.ClockReply;
+import com.projectinfinity.ae2statusui.net.LocateQuery;
 import com.projectinfinity.ae2statusui.net.Net;
 import com.projectinfinity.ae2statusui.net.TreeReply;
 import java.util.ArrayList;
@@ -101,7 +104,9 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
     private final CraftingCPUMenu menu;
     @Nullable
     private final CraftingStatusMenu statusMenu;
-    private final boolean locateAvailable = ModList.get().isLoaded(ExtendedAePlusCompat.MOD_ID);
+    /** Our own server-side search when the server has it, else ExtendedAE Plus's. */
+    private final boolean serverLocate = Net.serverHasLocate();
+    private final boolean locateAvailable = serverLocate || ModList.get().isLoaded(ExtendedAePlusCompat.MOD_ID);
     private final boolean jeiAvailable = ModList.get().isLoaded("jei");
     /** Only a server that has this mod can say which item needs which. */
     private final boolean treeAvailable = Net.serverHasTree();
@@ -125,6 +130,7 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
     private long cancelSentMs;
     private long locateSentMs;
     private String locateName = "";
+    private String locateError = "";
 
     private final Smooth cpuScroll = new Smooth();
     private final Smooth rowScroll = new Smooth();
@@ -140,6 +146,8 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
     private EditBox searchBox;
     @Nullable
     private Button calcButton; // operators on a server with the Calculating screen
+    @Nullable
+    private Button requestersButton; // shown while an ME Requester is in range
     private Button cancelButton;
     private Button hideButton;
     private final List<Button> filterButtons = new ArrayList<>();
@@ -248,6 +256,19 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
         cancelButton = addRenderableWidget(Button.builder(Component.literal("Cancel job"), b -> onCancelClicked())
                 .bounds(bx, by, 84, 16).build());
 
+        // Bottom right of the header, on the Elapsed line; hidden until the server says a requester is in range.
+        requestersButton = null;
+        if (Net.serverHasRequesters()) {
+            int w = jobW < 240 ? 28 : 68;
+            requestersButton = addRenderableWidget(Button.builder(Component.literal(jobW < 240 ? "Req" : "Requesters"),
+                            b -> minecraft.setScreen(new RequesterScreen(this, session)))
+                    .bounds(jobX + jobW - 4 - w, headerY + 38, w, 16)
+                    .tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(
+                            "The requests of the ME Requesters on this network: see, change and add them.")))
+                    .build());
+            requestersButton.visible = RequesterState.inRange(menu) > 0;
+        }
+
         // Operators on a server with the Calculating screen get its button at the right of this row; the search box
         // gives way so it always fits.
         boolean calcShown = Net.serverHasCalc() && minecraft != null && minecraft.player != null
@@ -352,6 +373,31 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
         refreshButtons();
     }
 
+    /** For the Requesters screen: selects the CPU that is crafting this item. False if none is. */
+    boolean selectJobOf(AEKey key, long batch) {
+        if (statusMenu == null) {
+            return false;
+        }
+        CraftingStatusMenu.CraftingCpuListEntry found = null;
+        for (CraftingStatusMenu.CraftingCpuListEntry e : statusMenu.cpuList.cpus()) {
+            GenericStack job = e.currentJob();
+            if (job != null && job.what().equals(key) && (found == null || job.amount() == batch)) {
+                found = e; // of several jobs for the item, prefer one of the request's batch size
+            }
+        }
+        if (found == null) {
+            return false;
+        }
+        cpuFilter = CpuFilter.ALL;
+        refreshFilterLabels();
+        cpuScroll.target = Math.max(0, cpuEntries().indexOf(found)) * CPU_ENTRY_H; // clamped when drawn
+        if (found.serial() != statusMenu.getSelectedCpuSerial()) {
+            session.selectingOtherCpu();
+        }
+        statusMenu.selectCpu(found.serial());
+        return true;
+    }
+
     // ---------------------------------------------------------------- data helpers
 
     @Nullable
@@ -400,7 +446,7 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
     private void refreshVisible() {
         visible = new ArrayList<>();
         for (Row<AEKey> r : rec().model.rows()) {
-            if (hideFinished && r.finished) {
+            if (hideFinished && r.active == 0 && r.pending == 0) { // done, or only stored
                 continue;
             }
             if (!matchesSearch(r.key)) {
@@ -476,12 +522,76 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
             case OUT_IN_MACHINE ->
                     "Crafting > 0 and unchanged for a long time: the machine may be stuck, or its output is not routed back to the network.";
             case WAITING_TO_PUSH ->
-                    "Scheduled > 0, nothing sent, unchanged: waiting on its inputs (check rows above), or the provider will not accept (blocking mode / full machine).";
+                    "Scheduled > 0, nothing sent, unchanged. The server has not said why (it needs this mod 0.6.2 or later): check its ingredients, then its machine.";
             case STORED -> "Already in the CPU; nothing left to craft for this item.";
             case WATCHING ->
                     "First seen this long ago and no change watched yet: the last real change may be much older.";
             case DONE -> "Finished. Stays greyed until the job ends.";
         };
+    }
+
+    /**
+     * The server's reason, for a row that has crafts still to send, or one partly sent; else null.
+     */
+    @Nullable
+    private ClockReply.Why whyFor(Row<AEKey> r, long nowMs) {
+        if (r.finished || r.pending <= 0 && r.active <= 0) {
+            return null;
+        }
+        ClockReply.Why w = session.why(selectedSerial(), r.key, nowMs);
+        return w != null && (r.pending > 0 || w.why() == PushWhy.CLEARING) ? w : null;
+    }
+
+    /** Whether the reason replaces the guessed status; see {@link PushWhy#showsOnRow}. */
+    private static boolean showsWhy(Row<AEKey> r, long nowMs, @Nullable ClockReply.Why w) {
+        return w != null && w.why().showsOnRow(r.active, r.pending, r.known, nowMs - r.lastChangeMs);
+    }
+
+    /** True if the job is still going to make this item, so a row missing it just has to wait. */
+    private boolean beingCrafted(AEKey key) {
+        for (Row<AEKey> row : rec().model.rows()) {
+            if (!row.finished && (row.active > 0 || row.pending > 0) && row.key.equals(key)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String whyWord(ClockReply.Why w) {
+        if (w.why() == PushWhy.MISSING_INPUT && w.other() != null) {
+            return (beingCrafted(w.other()) ? "Waiting for " : "Missing ") + nameOf(w.other());
+        }
+        return w.why().label();
+    }
+
+    /** Amber for waits that clear up by themselves, red for ones that need a look. */
+    private int whyColour(ClockReply.Why w) {
+        boolean waits = w.why().passing() || w.why() == PushWhy.UNCHECKED
+                || w.why() == PushWhy.MISSING_INPUT && w.other() != null && beingCrafted(w.other());
+        return waits ? AMBER : RED;
+    }
+
+    private List<String> whyDetails(ClockReply.Why w) {
+        List<String> out = new ArrayList<>();
+        if (w.why() == PushWhy.MISSING_INPUT && w.other() != null) {
+            out.add("Short " + w.other().formatAmount(w.shortBy(), AmountFormat.FULL) + " " + nameOf(w.other())
+                    + " for one craft.");
+            out.add(beingCrafted(w.other()) ? "This job is still making it: look at that row."
+                    : "This job is not making it any more. Add some to the network, or cancel and request again.");
+        } else {
+            out.addAll(wrap(w.why().hint(), 260));
+            if (w.why() == PushWhy.WONT_TAKE && w.other() != null) {
+                out.add("Will not take: " + nameOf(w.other()));
+            }
+            if (w.why() == PushWhy.CLEARING && w.other() != null) {
+                out.add("Still to go in: " + nameOf(w.other()));
+            }
+        }
+        if (w.machine() != null && w.pos() != null) {
+            out.add((w.why() == PushWhy.MISSING_INPUT ? "Goes to: " : "At: ") + w.machine().getString() + " ("
+                    + w.pos().getX() + ", " + w.pos().getY() + ", " + w.pos().getZ() + ")");
+        }
+        return out;
     }
 
     private static int changedColour(Stall.Colour c) {
@@ -512,6 +622,10 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
         }
         session.tick(nowMs);
         refreshButtons();
+        if (requestersButton != null) {
+            RequesterState.pollSummary(menu, nowMs);
+            requestersButton.visible = RequesterState.inRange(menu) > 0;
+        }
         refreshVisible();
         List<CraftingStatusMenu.CraftingCpuListEntry> cpus = cpuEntries();
         cpuScroll.update(dt, cpuMaxScroll(cpus.size()));
@@ -662,9 +776,13 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
         if (st != CpuStall.State.IDLE && ageMs > 0) {
             out.add(Component.literal(String.format("Average: %.2f%% per minute over %s.",
                     e.progress() * 100.0 / (ageMs / 60_000.0), duration(ageMs))));
-            if (st != CpuStall.State.NO_PROGRESS && st != CpuStall.State.OK) {
-                out.add(Component.literal("AE2 does not send the time of the last change, so this is a lower bound"
-                        + " (it includes time this screen was closed).").withStyle(net.minecraft.ChatFormatting.GRAY));
+            if (st != CpuStall.State.NO_PROGRESS && st != CpuStall.State.OK && r != null
+                    && r.isLowerBound(r.progressChangeMs)) {
+                out.add(Component.literal(r.serverTimesMs != 0
+                        ? "The server started watching this job at " + clock(r.sightingStartMs)
+                                + ", so this is a lower bound."
+                        : "AE2 does not send the time of the last change, so this is a lower bound"
+                                + " (it includes time this screen was closed).").withStyle(net.minecraft.ChatFormatting.GRAY));
             }
         }
         return out;
@@ -718,9 +836,22 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
             eta = "ETA " + duration((long) (elapsedForEta / Math.max(1, done) * remaining));
         }
         String line = "Elapsed " + duration((long) elapsed) + "    " + eta;
-        gg.drawString(font, line, barX, headerY + 41, DIM, false);
+        // The line ends before the Requesters button when that is shown.
+        int lineEnd = requestersButton != null && requestersButton.visible ? requestersButton.getX() - 4
+                : Integer.MAX_VALUE;
+        String warning = "Can't store items!";
+        int warnX = barX + font.width(line) + 14;
+        int lineX = barX;
         if (menu.isCantStoreItems()) {
-            gg.drawString(font, "Can't store items!", barX + font.width(line) + 14, headerY + 41, RED, false);
+            // The warning is shown nowhere else: if both don't fit, it comes first and the times get what is left.
+            if (warnX + font.width(warning) > lineEnd) {
+                warnX = barX;
+                lineX = barX + font.width(warning) + 8;
+            }
+            gg.drawString(font, clip(warning, lineEnd - warnX), warnX, headerY + 41, RED, false);
+        }
+        if (lineX + font.width("...") < lineEnd) {
+            gg.drawString(font, clip(line, lineEnd - lineX), lineX, headerY + 41, DIM, false);
         }
     }
 
@@ -758,17 +889,40 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
         }
         gg.fill(jobX, bannerY, jobX + jobW, bannerY + 16, 0xFF6B1F1F);
         long idle = nowMs - rec().model.lastAnyChangeMs();
-        StringBuilder sb = new StringBuilder("STALLED: nothing changed for ").append(duration(idle))
-                .append(" (last server update ").append(duration(session.lastPacketAgeMs(nowMs)))
-                .append(" ago). Oldest stuck: ");
-        List<Row<AEKey>> stuck = Stall.stuckRows(rec().model, nowMs, 4);
-        for (int i = 0; i < stuck.size(); i++) {
-            if (i > 0) {
-                sb.append(", ");
+        StringBuilder sb = new StringBuilder("STALLED: nothing changed for ").append(duration(idle));
+        List<String> blockers = blockers(nowMs);
+        if (!blockers.isEmpty()) {
+            // The rows that hold up the others, with the reason.
+            sb.append(". Blocked at: ").append(String.join(", ", blockers));
+        } else {
+            sb.append(" (last server update ").append(duration(session.lastPacketAgeMs(nowMs)))
+                    .append(" ago). Oldest stuck: ");
+            List<Row<AEKey>> stuck = Stall.stuckRows(rec().model, nowMs, 4);
+            for (int i = 0; i < stuck.size(); i++) {
+                if (i > 0) {
+                    sb.append(", ");
+                }
+                sb.append(nameOf(stuck.get(i).key));
             }
-            sb.append(nameOf(stuck.get(i).key));
         }
         gg.drawString(font, clip(sb.toString(), jobW - 10), jobX + 5, bannerY + 4, 0xFFFFDDDD, false);
+    }
+
+    /** Stuck rows whose reason is not simply "waiting for another row of this job": at most 3. */
+    private List<String> blockers(long nowMs) {
+        List<String> out = new ArrayList<>();
+        for (Row<AEKey> r : Stall.stuckRows(rec().model, nowMs, Integer.MAX_VALUE)) {
+            ClockReply.Why w = whyFor(r, nowMs);
+            if (w == null || r.active > 0 && w.why() != PushWhy.CLEARING || w.why() == PushWhy.READY
+                    || w.why() == PushWhy.MISSING_INPUT && w.other() != null && beingCrafted(w.other())) {
+                continue;
+            }
+            out.add(nameOf(r.key) + " (" + whyWord(w) + ")");
+            if (out.size() == 3) {
+                break;
+            }
+        }
+        return out;
     }
 
     /** Short feedback next to the toolbar for actions whose result the server never reports back. */
@@ -784,7 +938,11 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
             return;
         }
         long locateAge = nowMs - locateSentMs;
-        if (locateSentMs > 0 && locateAge >= 2000 && locateAge < 10000) {
+        if (serverLocate) {
+            if (!locateError.isEmpty() && locateAge < 10000) {
+                gg.drawString(font, clip(locateError, w), x, toolY + 5, RED, false);
+            }
+        } else if (locateSentMs > 0 && locateAge >= 2000 && locateAge < 10000) {
             // If a provider had been found, the server would have opened its menu and this screen would be closed by now.
             gg.drawString(font, clip("Locate: no provider found for " + locateName
                     + " (ExtendedAE Plus found no active pattern provider with that pattern).", w), x, toolY + 5, RED, false);
@@ -894,8 +1052,10 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
             gg.drawString(font, rowLowerBound(r, since) + duration(since), colChanged, ty,
                     changedCol, false);
         }
-        gg.drawString(font, clip(statusWord(status), statusRight() - colStatus - 4),
-                colStatus, ty, statusColour(status), false);
+        ClockReply.Why why = whyFor(r, nowMs);
+        boolean explained = showsWhy(r, nowMs, why);
+        gg.drawString(font, clip(explained ? whyWord(why) : statusWord(status), statusRight() - colStatus - 4),
+                colStatus, ty, explained ? whyColour(why) : statusColour(status), false);
 
         if (colTree > 0) {
             boolean th = hover && mx >= colTree && mx < colTree + 18;
@@ -1044,9 +1204,11 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
         } else {
             Stall.Status status = Stall.classify(r, nowMs);
             long since = nowMs - r.lastChangeMs;
-            detail = statusWord(status) + " " + rowLowerBound(r, since) + duration(since) + "  (crafting "
-                    + cell(r.key, r.active) + ", scheduled " + cell(r.key, r.pending) + ")";
-            colour = statusColour(status);
+            ClockReply.Why why = whyFor(r, nowMs);
+            boolean explained = showsWhy(r, nowMs, why);
+            detail = (explained ? whyWord(why) : statusWord(status)) + " " + rowLowerBound(r, since) + duration(since)
+                    + "  (crafting " + cell(r.key, r.active) + ", scheduled " + cell(r.key, r.pending) + ")";
+            colour = explained ? whyColour(why) : statusColour(status);
         }
         if (n.repeated()) {
             detail = "(listed above) " + detail;
@@ -1114,10 +1276,13 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
             }
             if (colLocate > 0 && mx >= colLocate && mx < colLocate + 18) {
                 List<Component> lines = new ArrayList<>();
-                lines.add(Component.literal("Locate machine (ExtendedAE Plus)"));
-                for (String s : wrap("Finds the first available provider that has this item's pattern (not necessarily "
-                        + "the one running this job) and highlights the machine it pushes into. If the machine is within "
-                        + "reach, its screen opens too (needs an empty hotbar slot).", 260)) {
+                lines.add(Component.literal(serverLocate ? "Locate machine" : "Locate machine (ExtendedAE Plus)"));
+                String first = serverLocate
+                        ? "Highlights every provider that has this item's pattern and the machines they push into. "
+                        + "If there is only one machine and it is within "
+                        : "Finds the first available provider that has this item's pattern (not necessarily "
+                        + "the one running this job) and highlights the machine it pushes into. If the machine is within ";
+                for (String s : wrap(first + "reach, its screen opens too (needs an empty hotbar slot).", 260)) {
                     lines.add(Component.literal(s));
                 }
                 for (String s : wrap("Needs ExtendedAE Plus on the server as well. Right-click the row does the same.", 260)) {
@@ -1137,9 +1302,15 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
         lines.add(Component.literal("Stored (in the CPU): " + r.key.formatAmount(r.stored, AmountFormat.FULL)));
         Stall.Status st = Stall.classify(r, nowMs);
         long since = nowMs - r.lastChangeMs;
-        lines.add(Component.literal(statusWord(st) + (r.finished ? "" : "  (last changed " + rowLowerBound(r, since) + duration(since)
-                + " ago, at " + clock(r.lastChangeMs) + ")")));
-        List<String> hint = wrap(statusHint(st), 260);
+        ClockReply.Why why = whyFor(r, nowMs);
+        boolean explained = showsWhy(r, nowMs, why);
+        lines.add(Component.literal((explained ? whyWord(why) : statusWord(st)) + (r.finished ? "" : "  (last changed "
+                + rowLowerBound(r, since) + duration(since) + " ago, at " + clock(r.lastChangeMs) + ")")));
+        List<String> hint = new ArrayList<>(explained ? whyDetails(why) : wrap(statusHint(st), 260));
+        if (!explained && why != null && r.active > 0 && r.pending > 0) {
+            hint.add("The rest is not sent yet: " + whyWord(why));
+            hint.addAll(whyDetails(why));
+        }
         for (String h : hint) {
             lines.add(Component.literal(h));
         }
@@ -1392,10 +1563,22 @@ public class StatusScreen extends Screen implements MenuAccess<CraftingCPUMenu> 
     private void locate(AEKey key) {
         LOGGER.info("[ae2statusui] locate provider for {} (menu {}, container id {})", key,
                 menu.getClass().getSimpleName(), menu.containerId);
-        ExtendedAePlusCompat.locateProvider(key);
         locateSentMs = System.currentTimeMillis();
         locateName = nameOf(key);
-        LocateTracker.markPending(locateName);
+        locateError = "";
+        if (serverLocate) {
+            LocateTracker.markAsked(menu.containerId, locateName);
+            Net.CHANNEL.sendToServer(new LocateQuery(menu.containerId, key));
+        } else {
+            ExtendedAePlusCompat.locateProvider(key);
+            LocateTracker.markPending(locateName);
+        }
+    }
+
+    /** The server found nothing; keep the screen open and say why. */
+    void locateFailed(String why) {
+        locateError = why;
+        locateSentMs = System.currentTimeMillis();
     }
 
     @Override
